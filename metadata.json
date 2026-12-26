@@ -1,0 +1,6 @@
+{
+  "name": "Sales Agent",
+  "description": "AI-powered sales agent onboarding and workspace for website analysis, Google Search lead generation, automated Gmail SMTP and WhatsApp follow-ups, and Google Calendar and Meet scheduling.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

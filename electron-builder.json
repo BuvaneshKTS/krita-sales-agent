@@ -1,0 +1,37 @@
+{
+  "appId": "com.kritatechnosolutions.salesagent",
+  "productName": "Sales Agent",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "dist-server/**/*",
+    "electron/**/*",
+    "docs/**/*",
+    "package.json",
+    "!**/*.map"
+  ],
+  "asarUnpack": [
+    "node_modules/@electric-sql/pglite/**/*"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "artifactName": "Sales-Agent-${version}-${arch}.${ext}"
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true
+  }
+}
