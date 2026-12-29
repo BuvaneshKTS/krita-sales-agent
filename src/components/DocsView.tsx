@@ -84,8 +84,13 @@ const VSCODE_COMMANDS = [
     cmd: 'npm run desktop:dev',
   },
   {
+    id: 'exe-win-env',
+    label: '4a. Build Windows .exe WITH your local .env bundled (private PC only — do not share)',
+    cmd: 'npm run exe:win:with-env',
+  },
+  {
     id: 'exe-win',
-    label: '4. Build Windows .exe installer & portable app (output in release/)',
+    label: '4b. Build clean Windows .exe WITHOUT .env (safe to share; output in release/)',
     cmd: 'npm run exe:win',
   },
   {
@@ -543,12 +548,25 @@ export function DocsView({ token, onOpenChatbot, onAuthExpired }: DocsViewProps)
             <code className="font-mono">%APPDATA%\Sales Agent\SalesAgentData\files</code>
           </p>
           <p className="mt-0.5">
-            • <strong>Private Secrets (`.env`):</strong> Place a <code className="font-mono">.env</code>{' '}
-            file next to the app folder or inside{' '}
-            <code className="font-mono">%APPDATA%\Sales Agent\.env</code> with{' '}
-            <code className="font-mono">GEMINI_API_KEY</code>,{' '}
-            <code className="font-mono">WHATSAPP_ACCESS_TOKEN</code>, and{' '}
-            <code className="font-mono">GMAIL_SMTP_APP_PASSWORD</code>.
+            • <strong>Output `.exe` Location:</strong>{' '}
+            <code className="font-mono">release/Sales-Agent-0.0.0-x64.exe</code> (installer &amp;
+            portable) plus <code className="font-mono">release/win-unpacked/</code>.
+          </p>
+          <p className="mt-0.5">
+            • <strong>Private Secrets (`.env`):</strong> Running{' '}
+            <code className="font-mono">npm run exe:win:with-env</code> bundles your local{' '}
+            <code className="font-mono">.env</code> and auto-copies it to{' '}
+            <code className="font-mono">%APPDATA%\Sales Agent\.env</code> on first launch (private
+            use only—do not share that <code className="font-mono">.exe</code>). Standard{' '}
+            <code className="font-mono">npm run exe:win</code> excludes real secrets and seeds a
+            blank starter template (or reads a portable <code className="font-mono">.env</code>{' '}
+            placed beside the <code className="font-mono">.exe</code>).
+          </p>
+          <p className="mt-0.5">
+            • <strong>10-Hour App Session:</strong> Sign in with Google once to stay active for 10
+            hours (PGlite, Gmail SMTP/IMAP 60s reply watcher, AI, WhatsApp); click{' '}
+            <strong>Reconnect Google</strong> in Settings only when Calendar/Meet needs a fresh
+            1-hour Google token.
           </p>
           <p className="mt-0.5">
             • <strong>Offline Reference:</strong> The full Markdown guide is saved in your repo at{' '}

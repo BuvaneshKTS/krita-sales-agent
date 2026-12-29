@@ -6,8 +6,9 @@ Welcome to **Sales Agent**, an AI-powered B2B lead generation, outreach, Google 
 
 ## 1. Quick Start — How to Use the App
 
-1. **Sign In with Google**
-   - Connects Google Calendar and Google Meet access directly in the browser. Access tokens remain strictly in memory.
+1. **Sign In with Google (10-Hour App Session)**
+   - Signing in with Google mints a server-signed **10-hour app session** in memory—keeping the dashboard, leads, local PGlite database, Gmail SMTP/IMAP 60-second auto-reply watcher, AI, and WhatsApp running without hourly logouts.
+   - Google Calendar and Google Meet still follow Google's 1-hour token limit; when needed, click **Reconnect Google** in Settings without losing your 10-hour app session.
 2. **Step 1 — AI Configuration**
    - Pick your primary AI provider (`gemini`, `openai`, `anthropic`, `groq`, `mistral`, or `openrouter`).
    - Set tone, language, CTA goal, max follow-ups, and follow-up gap days.
@@ -53,9 +54,10 @@ When **Autopilot** is set to **Autonomous Mode** (default interval: every 30 min
    - Marks contact-only leads without a website as **Needs Website** and sets their pitch category to **Website Development**.
 5. **Unique Campaign Creation & Dispatch**
    - Drafts a unique campaign angle plus tailored Gmail and WhatsApp intro messages for new leads (respecting `recommendedService` and `needsWebsite`) and sends them when live credentials are configured.
-6. **Old Lead Follow-Ups (Gmail & WhatsApp → Google Meet)**
-   - Finds drafted/contacted leads past your configured follow-up gap days (up to max follow-ups).
-   - Sends respectful follow-ups inviting them to a Google Meet discovery call.
+6. **Instant Reply Checking (Every 60 Seconds) & Follow-Ups**
+   - While open in Test Mode or Autonomous mode, the agent automatically checks Gmail IMAP & WhatsApp replies every **60 seconds** (or immediately via **Check Replies Now**), replies to client questions, and books a Google Meet only when agreed.
+   - Outgoing emails default their Reply-To to `GMAIL_SMTP_USER` so replies always reach the monitored inbox.
+   - For leads that haven't replied, the agent sends respectful follow-ups past your configured follow-up gap days (up to max follow-ups).
 7. **Meeting Conversion → Admin Owner Summary**
    - Whenever a lead books a Google Meet call, generates a concise executive handoff brief (contact details, campaign angle, outreach history, Meet URL, talking points) and sends it to the configured **Admin Email** and **Admin WhatsApp Number**.
 
@@ -96,23 +98,32 @@ npm run build:desktop
 # 4. Launch and test the desktop app window with embedded PGlite
 npm run desktop:dev
 
-# 5. Build Windows .exe installer AND portable .exe (saved in release/)
+# 5a. Build Windows .exe WITH your local .env bundled (PRIVATE PC ONLY — do not share publicly)
+npm run exe:win:with-env
+
+# 5b. Build clean Windows .exe WITHOUT .env (safe to share with clients/others)
 npm run exe:win
 
 # Optional: Fast unpacked Windows folder build for quick testing
 npm run exe:win:dir
 ```
 
-### Configuring Secrets for the Installed Windows `.exe`
-Place a `.env` file in **either** of these locations (no secrets are baked into the `.exe` binary):
-- `%APPDATA%\Sales Agent\.env` (recommended — survives app updates!)
-- Or next to your project root during `npm run dev` / `npm run desktop:dev`.
+After building, find your installer and portable **`.exe`** inside **`release/`** (e.g., `release/Sales-Agent-0.0.0-x64.exe` and the unpacked folder `release/win-unpacked/`).
+
+### Configuring `.env` Secrets for the Installed Windows `.exe`
+On first launch, Sales Agent automatically creates `%APPDATA%\Sales Agent\SalesAgentData\pglite` (plus `\files`), initializes all PGlite tables, and copies a starter `.env` into `%APPDATA%\Sales Agent\.env`:
+- **Private build (`npm run exe:win:with-env`):** Copies your local `.env` into `resources/.env` inside the `.exe` and seeds `%APPDATA%\Sales Agent\.env` automatically on first start. **Do NOT share or publish this `.exe`**—anyone can extract `.env` from its `resources` folder.
+- **Standard build (`npm run exe:win`):** Excludes your real `.env`, seeds a blank template from `.env.example` into `%APPDATA%\Sales Agent\.env`, and also reads a portable `.env` placed right beside `Sales-Agent.exe`.
 
 Example `.env` template (never commit real secrets to Git):
 ```env
 GEMINI_API_KEY=your_gemini_key_here
-WHATSAPP_ACCESS_TOKEN=your_meta_system_user_token_without_quotes
+GMAIL_SMTP_USER=your_gmail_address@gmail.com
 GMAIL_SMTP_APP_PASSWORD=your_16_char_google_app_password
+GMAIL_SMTP_HOST=smtp.gmail.com
+GMAIL_SMTP_PORT=587
+WHATSAPP_ACCESS_TOKEN=your_meta_system_user_token_without_quotes
+WHATSAPP_PHONE_NUMBER_ID=your_digits_only_phone_number_id
 ```
 
 ---

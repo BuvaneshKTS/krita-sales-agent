@@ -127,13 +127,14 @@ const DEFAULT_FAQS: DefaultFaqItem[] = [
     pattern: /exe|windows|build|vscode|vs code|electron|desktop/i,
     getAnswer: () =>
       [
-        'To enhance code in VS Code and build the Windows .exe (requires Node.js 20+):',
-        '1. Install packages once: npm install',
+        'To build the Windows .exe on your PC (requires Node.js 20+):',
+        '1. Pull latest & install once: git pull && npm install',
         '2. Run dev mode while editing code: npm run dev',
         '3. Test the desktop window with PGlite: npm run desktop:dev',
-        '4. Build Windows installer & portable .exe: npm run exe:win',
-        '5. Find your .exe files inside the release/ folder (or run npm run exe:win:dir for a quick unpacked folder build).',
-        'Store private secrets in %APPDATA%\\Sales Agent\\.env so they are never hardcoded in the .exe.',
+        '4. Build WITH your local .env (private PC only—do not share): npm run exe:win:with-env',
+        '5. Build clean WITHOUT .env (safe to share): npm run exe:win',
+        '6. Find your installer & portable .exe inside release/ (Sales-Agent-0.0.0-x64.exe).',
+        'On first launch, PGlite folders/tables and %APPDATA%\\Sales Agent\\.env are created automatically.',
       ].join('\n'),
   },
 ];
