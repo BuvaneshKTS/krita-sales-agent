@@ -1095,9 +1095,14 @@ export function SettingsView({
                   smtp: { ...toolDraft.smtp, user: e.target.value },
                 })
               }
-              placeholder="you@gmail.com"
+              placeholder={status?.smtp.senderConfigured ? 'Using GMAIL_SMTP_USER secret' : 'you@gmail.com'}
               className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
             />
+            {status?.smtp.senderConfigured && (
+              <p className="mt-1 text-[11px] text-emerald-700">
+                Locked to server secret <strong>GMAIL_SMTP_USER</strong> ({status.smtp.senderHint}) — will not be overridden.
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="set-smtp-name" className="block text-sm font-medium text-slate-800">

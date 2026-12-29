@@ -152,7 +152,15 @@ export function loadWorkspaceState(uid: string): WorkspaceState {
       toolConfig: {
         ...fallback.toolConfig,
         ...(parsed.toolConfig || {}),
-        smtp: { ...fallback.toolConfig.smtp, ...(parsed.toolConfig?.smtp || {}) },
+        smtp: {
+          ...fallback.toolConfig.smtp,
+          ...(parsed.toolConfig?.smtp || {}),
+          user:
+            (parsed.toolConfig?.smtp?.user || '').trim().toLowerCase() ===
+            'support@kritatechnosolutions.com'
+              ? ''
+              : parsed.toolConfig?.smtp?.user || '',
+        },
         whatsapp: { ...fallback.toolConfig.whatsapp, ...(parsed.toolConfig?.whatsapp || {}) },
         calendar: { ...fallback.toolConfig.calendar, ...(parsed.toolConfig?.calendar || {}) },
         meet: { ...fallback.toolConfig.meet, ...(parsed.toolConfig?.meet || {}) },

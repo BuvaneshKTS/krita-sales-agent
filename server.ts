@@ -1442,7 +1442,32 @@ function formatMetaTokenError(message: string | undefined, fallback: string): st
 const app = express();
 const defaultJsonParser = express.json({ limit: '2mb' });
 const uploadJsonParser = express.json({ limit: '8mb' });
+const allowedOrigins = new Set(
+  [
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    cleanSecret(process.env.APP_URL).replace(/\/+$/, ''),
+    ...(cleanSecret(process.env.ALLOWED_ORIGINS)
+      ? cleanSecret(process.env.ALLOWED_ORIGINS)
+          .split(',')
+          .map((o) => o.trim().replace(/\/+$/, ''))
+          .filter(Boolean)
+      : []),
+  ].filter(Boolean)
+);
+
 app.use((req, res, next) => {
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin.replace(/\/+$/, '') : '';
+  if (origin && allowedOrigins.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  }
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
   if (req.path === '/api/files/upload') {
     uploadJsonParser(req, res, next);
   } else {
@@ -2941,7 +2966,10 @@ const smtpVerifySchema = z.object({
 
 async function resolveSmtpHostAndPort(overrideHost?: string, overridePort?: number) {
   const base = getSmtpConfig();
-  const host = (overrideHost || base.host || 'smtp.gmail.com').trim();
+  // When server secrets (GMAIL_SMTP_USER + GMAIL_SMTP_APP_PASSWORD) are configured,
+  // never let stale client defaults override host/port/user.
+  const serverLocked = Boolean(base.user && base.pass);
+  const host = (serverLocked ? base.host : overrideHost || base.host || 'smtp.gmail.com').trim();
   if (isPrivateOrBlockedHost(host)) {
     throw new Error('Private or local SMTP hosts are not permitted.');
   }
@@ -2949,10 +2977,11 @@ async function resolveSmtpHostAndPort(overrideHost?: string, overridePort?: numb
   if (!addresses.length || addresses.some((a) => isBlockedIp(a.address))) {
     throw new Error('SMTP host resolves to a restricted network address.');
   }
-  const port =
-    overridePort && Number.isFinite(overridePort) && overridePort > 0 && overridePort < 65536
-      ? overridePort
-      : base.port;
+  const port = serverLocked
+    ? base.port
+    : overridePort && Number.isFinite(overridePort) && overridePort > 0 && overridePort < 65536
+    ? overridePort
+    : base.port;
   return { host, port, pass: base.pass, envUser: base.user };
 }
 
