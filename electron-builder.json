@@ -9,6 +9,10 @@
     "dist-server/**/*",
     "electron/**/*",
     "docs/**/*",
+    ".env.example",
+    "!.env",
+    "!.env.local",
+    "!.env.*",
     "package.json",
     "!**/*.map"
   ],

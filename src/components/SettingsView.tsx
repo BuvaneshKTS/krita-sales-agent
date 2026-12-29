@@ -102,6 +102,9 @@ export function SettingsView({
     cacheTtlSeconds: number;
     verifiedAt: string | null;
     cacheExpiresAt: string | null;
+    sessionType?: string;
+    sessionTtlSeconds?: number;
+    googleTokenConnected?: boolean;
   } | null>(null);
 
   const loadServerSession = async () => {
@@ -113,11 +116,17 @@ export function SettingsView({
         cacheTtlSeconds: number;
         verifiedAt: string | null;
         cacheExpiresAt: string | null;
+        sessionType?: string;
+        sessionTtlSeconds?: number;
+        googleTokenConnected?: boolean;
       }>('/api/auth/session', token);
       setServerSession({
         cacheTtlSeconds: info.cacheTtlSeconds,
         verifiedAt: info.verifiedAt,
         cacheExpiresAt: info.cacheExpiresAt,
+        sessionType: info.sessionType,
+        sessionTtlSeconds: info.sessionTtlSeconds,
+        googleTokenConnected: info.googleTokenConnected,
       });
     } catch (err: unknown) {
       const apiErr = err as { status?: number };
@@ -181,6 +190,10 @@ export function SettingsView({
   const remainingMinutes = sessionInfo
     ? Math.max(0, Math.ceil(sessionInfo.remainingMs / 60_000))
     : 0;
+  const remainingLabel =
+    remainingMinutes >= 60
+      ? `${Math.floor(remainingMinutes / 60)}h ${remainingMinutes % 60}m left`
+      : `${remainingMinutes} min left`;
   const formatClock = (value: number | string | null | undefined) => {
     if (!value) return '—';
     const d = new Date(value);
@@ -420,8 +433,10 @@ export function SettingsView({
                 Authentication &amp; Session Memory
               </h2>
               <p className="text-sm text-slate-600">
-                Manage how your Google Workspace access token is held in this browser and
-                inspect the server&apos;s hashed verification cache. Tokens are never saved to{' '}
+                Your app session stays signed in for up to <strong>10 hours</strong> in memory
+                (dashboard, database, Gmail SMTP/IMAP, AI, and WhatsApp). Google Calendar &amp; Meet
+                still follow Google&apos;s 1-hour token limit—click <strong>Reconnect Google</strong>{' '}
+                only when needed. Tokens are never saved to{' '}
                 <span className="font-mono text-xs text-slate-800">localStorage</span>.
               </p>
             </div>
@@ -433,8 +448,8 @@ export function SettingsView({
           >
             {sessionInfo
               ? sessionInfo.expiringSoon
-                ? `Expiring soon (${remainingMinutes} min left)`
-                : `Active (${remainingMinutes} min left)`
+                ? `Expiring soon (${remainingLabel})`
+                : `Active (${remainingLabel})`
               : 'Session unavailable'}
           </span>
         </div>
@@ -445,7 +460,7 @@ export function SettingsView({
             <dd className="mt-1 truncate font-medium text-slate-900">{userEmail || '—'}</dd>
           </div>
           <div>
-            <dt className="text-xs font-medium text-slate-500">Browser token window</dt>
+            <dt className="text-xs font-medium text-slate-500">App session window (10h)</dt>
             <dd className="mt-1 font-mono text-xs text-slate-900 tabular-nums">
               {sessionInfo
                 ? `${formatClock(sessionInfo.issuedAt)} → ${formatClock(sessionInfo.expiresAt)}`
@@ -453,23 +468,27 @@ export function SettingsView({
             </dd>
           </div>
           <div>
-            <dt className="text-xs font-medium text-slate-500">Active memory mode</dt>
+            <dt className="text-xs font-medium text-slate-500">Google Calendar/Meet token</dt>
             <dd className="mt-1 text-slate-900">
-              {storageMode === 'session-tab'
-                ? 'Tab memory (survives refresh)'
-                : 'RAM only (clears on refresh)'}
+              {sessionInfo
+                ? sessionInfo.googleExpired
+                  ? 'Expired — click Reconnect'
+                  : `${Math.max(1, Math.ceil(sessionInfo.googleRemainingMs / 60_000))}m left (1h limit)`
+                : '—'}
             </dd>
           </div>
           <div>
-            <dt className="text-xs font-medium text-slate-500">Server verification cache</dt>
+            <dt className="text-xs font-medium text-slate-500">Server session verification</dt>
             <dd className="mt-1 font-mono text-xs text-slate-900 tabular-nums">
               {serverSession
-                ? serverSession.verifiedAt
+                ? serverSession.sessionType === 'app-10h'
+                  ? `Signed 10h session · ${serverSession.googleTokenConnected ? 'Google live' : 'Google expired'}`
+                  : serverSession.verifiedAt
                   ? `Verified ${formatClock(serverSession.verifiedAt)} · ${serverSession.cacheTtlSeconds}s TTL`
                   : `Ready · ${serverSession.cacheTtlSeconds}s TTL`
                 : checkingServerSession
-                ? 'Checking server cache…'
-                : 'Hashed, 2-min auto-expiring TTL'}
+                ? 'Checking server session…'
+                : 'Signed 10-hour server session'}
             </dd>
           </div>
         </dl>

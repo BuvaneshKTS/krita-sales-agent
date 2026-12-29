@@ -81,14 +81,37 @@ function loadDotEnvIntoObject(filePath, targetEnv) {
   }
 }
 
+function ensureUserEnvFile(appRoot, userDataDir) {
+  const targetEnv = path.join(userDataDir, '.env');
+  if (fs.existsSync(targetEnv)) return targetEnv;
+  try {
+    fs.mkdirSync(userDataDir, { recursive: true });
+    const bundledEnvPath = process.resourcesPath ? path.join(process.resourcesPath, '.env') : '';
+    const templatePath = path.join(appRoot, '.env.example');
+    const sourcePath =
+      bundledEnvPath && fs.existsSync(bundledEnvPath) ? bundledEnvPath : templatePath;
+    if (sourcePath && fs.existsSync(sourcePath)) {
+      fs.copyFileSync(sourcePath, targetEnv);
+    }
+  } catch {
+    // Ignore copy errors if folder is read-only
+  }
+  return targetEnv;
+}
+
 async function startEmbeddedServer() {
-  dataDir = path.join(app.getPath('userData'), 'SalesAgentData');
+  const userDataDir = app.getPath('userData');
+  dataDir = path.join(userDataDir, 'SalesAgentData');
   fs.mkdirSync(path.join(dataDir, 'pglite'), { recursive: true });
   fs.mkdirSync(path.join(dataDir, 'files'), { recursive: true });
 
   serverPort = await findFreePort(3000);
   const appRoot = app.getAppPath();
+  const distDir = path.join(appRoot, 'dist');
   const serverEntry = path.join(appRoot, 'dist-server', 'server.mjs');
+  const userEnvPath = ensureUserEnvFile(appRoot, userDataDir);
+  const portableEnvPath = path.join(path.dirname(process.execPath), '.env');
+  const bundledEnvPath = process.resourcesPath ? path.join(process.resourcesPath, '.env') : '';
 
   const env = {
     ...process.env,
@@ -97,19 +120,36 @@ async function startEmbeddedServer() {
     SALES_AGENT_BIND_HOST: '127.0.0.1',
     SALES_AGENT_DESKTOP: '1',
     SALES_AGENT_DATA_DIR: dataDir,
+    SALES_AGENT_DIST_DIR: distDir,
     ELECTRON_RUN_AS_NODE: '1',
   };
 
-  // Load local secrets from AppData/.env first, then project root .env (never bundled in exe)
-  loadDotEnvIntoObject(path.join(app.getPath('userData'), '.env'), env);
+  // Priority: (1) portable .env beside .exe, (2) AppData/.env, (3) private build resources/.env, (4) working dir .env
+  loadDotEnvIntoObject(portableEnvPath, env);
+  loadDotEnvIntoObject(userEnvPath, env);
+  if (bundledEnvPath) {
+    loadDotEnvIntoObject(bundledEnvPath, env);
+  }
   loadDotEnvIntoObject(path.join(process.cwd(), '.env'), env);
 
+  const errorLogPath = path.join(dataDir, 'server-error.log');
+  let errFd = 'ignore';
+  try {
+    errFd = fs.openSync(errorLogPath, 'a');
+  } catch {
+    errFd = 'ignore';
+  }
+
   serverProcess = spawn(process.execPath, [serverEntry], {
-    cwd: appRoot,
+    cwd: dataDir,
     env,
-    stdio: 'ignore',
+    stdio: ['ignore', 'ignore', errFd],
     windowsHide: true,
   });
+
+  if (typeof errFd === 'number') {
+    fs.closeSync(errFd);
+  }
 
   await waitForHealth(serverPort);
 }

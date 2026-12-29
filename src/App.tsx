@@ -46,6 +46,7 @@ import {
 import { AI_CREDIT_COSTS, checkToolLimit, incrementDailyUsage, normalizeDailyUsage } from './lib/usage';
 import {
   clearAccessToken,
+  exchangeGoogleTokenForAppSession,
   getSessionInfo,
   googleSignIn,
   initAuth,
@@ -118,6 +119,7 @@ export default function App() {
   workspaceRef.current = workspace;
 
   useEffect(() => {
+    let active = true;
     const unsubscribe = initAuth(
       (signedInUser, accessToken) => {
         setUser(signedInUser);
@@ -126,6 +128,11 @@ export default function App() {
         setWorkspace(loadWorkspaceState(signedInUser.sub));
         setNeedsAuth(false);
         setIsCheckingAuth(false);
+        void exchangeGoogleTokenForAppSession(accessToken, signedInUser).then((minted) => {
+          if (!active || !minted) return;
+          setToken(minted.appToken);
+          setSessionInfo(getSessionInfo());
+        });
       },
       () => {
         setUser(null);
@@ -135,7 +142,10 @@ export default function App() {
         setIsCheckingAuth(false);
       }
     );
-    return unsubscribe;
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
@@ -148,7 +158,7 @@ export default function App() {
         clearAccessToken();
         setToken(null);
         setNeedsAuth(true);
-        setAuthNotice('Your Google session expired from memory. Please sign in again to continue.');
+        setAuthNotice('Your 10-hour app session expired. Please sign in again to continue.');
       }
     }, 30_000);
     return () => window.clearInterval(interval);
@@ -281,7 +291,7 @@ export default function App() {
     setToken(null);
     setSessionInfo(null);
     setNeedsAuth(true);
-    setAuthNotice('Your Google session expired. Please sign in again to continue.');
+    setAuthNotice('Your 10-hour app session expired. Please sign in again to continue.');
   }, []);
 
   const refreshStatus = useCallback(async () => {
@@ -308,12 +318,16 @@ export default function App() {
       );
       setEvents(data.events || []);
     } catch (err: unknown) {
-      const apiErr = err as { status?: number; message?: string };
-      if (apiErr.status === 401) {
+      const apiErr = err as { status?: number; message?: string; googleAuthRequired?: boolean };
+      if (apiErr.status === 401 && !apiErr.googleAuthRequired) {
         handleAuthExpired();
         return;
       }
-      setEventsError(apiErr.message || 'Could not load Google Calendar events.');
+      setEventsError(
+        apiErr.googleAuthRequired
+          ? 'Google Calendar/Meet access expired (1-hour limit). Open Settings to click Reconnect Google—your 10-hour app session stays active.'
+          : apiErr.message || 'Could not load Google Calendar events.'
+      );
     } finally {
       setLoadingEvents(false);
     }
@@ -652,8 +666,9 @@ export default function App() {
     setAuthNotice(null);
     try {
       const result = await googleSignIn();
+      const minted = await exchangeGoogleTokenForAppSession(result.accessToken, result.user);
       setUser(result.user);
-      setToken(result.accessToken);
+      setToken(minted?.appToken || result.accessToken);
       setSessionInfo(getSessionInfo());
       setWorkspace(loadWorkspaceState(result.user.sub));
       setNeedsAuth(false);
@@ -673,12 +688,16 @@ export default function App() {
   const handleReconnectGoogle = async () => {
     const previousToken = token;
     const result = await refreshGoogleAccessToken();
-    if (previousToken && previousToken !== result.accessToken) {
+    const minted = await exchangeGoogleTokenForAppSession(result.accessToken, result.user);
+    const nextToken = minted?.appToken || result.accessToken;
+    if (previousToken && previousToken !== nextToken) {
       void apiRequest('/api/auth/logout', previousToken, { method: 'POST' }).catch(() => {});
     }
     setUser(result.user);
-    setToken(result.accessToken);
+    setToken(nextToken);
     setSessionInfo(getSessionInfo());
+    setEventsError(null);
+    void refreshEvents();
   };
 
   const handleSignOut = async () => {
@@ -892,14 +911,27 @@ export default function App() {
             type="button"
             onClick={() => navigate('settings')}
             className={`mt-2.5 flex w-full items-center justify-between rounded-md px-2 py-1 text-[11px] font-medium transition-colors hover:bg-slate-100 ${
-              sessionInfo.expiringSoon ? 'text-amber-700' : 'text-slate-600'
+              sessionInfo.expiringSoon || sessionInfo.googleExpired
+                ? 'text-amber-700'
+                : 'text-slate-600'
             }`}
           >
             <span>
-              Session: {Math.max(0, Math.ceil(sessionInfo.remainingMs / 60_000))}m left
+              {(() => {
+                const totalMins = Math.max(0, Math.ceil(sessionInfo.remainingMs / 60_000));
+                const hrs = Math.floor(totalMins / 60);
+                const mins = totalMins % 60;
+                return hrs > 0 ? `Session: ${hrs}h ${mins}m left` : `Session: ${mins}m left`;
+              })()}
             </span>
             <span className="font-mono text-[10px] text-slate-500">
-              {sessionInfo.storageMode === 'session-tab' ? 'Tab memory' : 'RAM only'}
+              {sessionInfo.sessionType === 'app-10h'
+                ? sessionInfo.googleExpired
+                  ? 'Reconnect Cal'
+                  : '10h app'
+                : sessionInfo.storageMode === 'session-tab'
+                ? 'Tab memory'
+                : 'RAM only'}
             </span>
           </button>
         )}

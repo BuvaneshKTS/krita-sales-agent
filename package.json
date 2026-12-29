@@ -12,6 +12,7 @@
     "build:desktop": "npm run build && npm run build:server",
     "desktop:dev": "npm run build:desktop && npx --yes electron .",
     "exe:win": "npm run build:desktop && npx --yes electron-builder --config electron-builder.json --win",
+    "exe:win:with-env": "npm run build:desktop && node scripts/build-exe-with-env.mjs",
     "exe:win:dir": "npm run build:desktop && npx --yes electron-builder --config electron-builder.json --win --dir",
     "preview": "vite preview",
     "clean": "rm -rf dist dist-server release server.js",

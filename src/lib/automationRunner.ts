@@ -252,12 +252,12 @@ async function pickOpenMeetingSlot(params: {
       busyRanges = fb.busy;
     }
   } catch (err: unknown) {
-    const apiErr = err as { status?: number };
-    if (apiErr.status === 401) {
+    const apiErr = err as { status?: number; googleAuthRequired?: boolean };
+    if (apiErr.status === 401 && !apiErr.googleAuthRequired) {
       params.onAuthExpired();
       throw err;
     }
-    // Proceed with deterministic slot if freebusy lookup fails
+    // Proceed with deterministic slot if freebusy lookup fails or Google token needs reconnect
   }
 
   let candidateStart = baseStart.getTime() + params.slotOffsetIndex * (durationMs + bufferMs);
@@ -1027,8 +1027,8 @@ export async function checkAndProcessReplies(params: {
           }
         }
       } catch (err: unknown) {
-        const apiErr = err as { status?: number; message?: string };
-        if (apiErr.status === 401) {
+        const apiErr = err as { status?: number; message?: string; googleAuthRequired?: boolean };
+        if (apiErr.status === 401 && !apiErr.googleAuthRequired) {
           params.onAuthExpired();
           throw err;
         }

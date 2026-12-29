@@ -27,6 +27,9 @@ export interface AuthSessionInfo {
   remainingMs: number;
   expiringSoon: boolean;
   storageMode: AuthStorageMode;
+  sessionType: 'app-10h' | 'google-1h';
+  googleRemainingMs: number;
+  googleExpired: boolean;
 }
 
 interface GoogleTokenResponse {
@@ -73,6 +76,13 @@ interface StoredSession {
 
 // Active OAuth access token in JS memory; never written to localStorage
 let cachedSession: StoredSession | null = null;
+// Server-signed 10-hour app session token strictly in JS memory (never written to web storage)
+let appSession: {
+  token: string;
+  issuedAt: number;
+  expiresAt: number;
+  user: AuthUserProfile;
+} | null = null;
 let cleanupRegistered = false;
 
 export const getAuthStorageMode = (): AuthStorageMode => {
@@ -341,35 +351,112 @@ export const refreshGoogleAccessToken = async (): Promise<{
   }
 };
 
+export const setAppSession = (
+  token: string,
+  issuedAt: number,
+  expiresAt: number,
+  user: AuthUserProfile
+) => {
+  appSession = { token, issuedAt, expiresAt, user };
+};
+
+export const getValidAppSession = () => {
+  if (!appSession) return null;
+  if (Date.now() >= appSession.expiresAt) {
+    appSession = null;
+    return null;
+  }
+  return appSession;
+};
+
+export const exchangeGoogleTokenForAppSession = async (
+  googleAccessToken: string,
+  fallbackUser: AuthUserProfile
+): Promise<{ appToken: string; issuedAt: number; expiresAt: number } | null> => {
+  try {
+    const res = await fetch('/api/auth/session', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${googleAccessToken}`,
+      },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      appToken?: string;
+      issuedAt?: number;
+      expiresAt?: number;
+      user?: { sub?: string; email?: string; name?: string };
+    };
+    if (!data.appToken || typeof data.issuedAt !== 'number' || typeof data.expiresAt !== 'number') {
+      return null;
+    }
+    setAppSession(data.appToken, data.issuedAt, data.expiresAt, {
+      sub: data.user?.sub || fallbackUser.sub,
+      email: data.user?.email || fallbackUser.email,
+      displayName: data.user?.name || fallbackUser.displayName,
+      photoURL: fallbackUser.photoURL,
+    });
+    return { appToken: data.appToken, issuedAt: data.issuedAt, expiresAt: data.expiresAt };
+  } catch {
+    return null;
+  }
+};
+
 export const getAccessToken = (): string | null => getValidSession()?.accessToken ?? null;
 
 export const isTokenExpiringSoon = (): boolean => {
+  const activeApp = getValidAppSession();
+  if (activeApp) {
+    return activeApp.expiresAt - Date.now() <= EXPIRING_SOON_WINDOW_MS;
+  }
   const active = getValidSession();
   if (!active) return true;
   return active.expiresAt - Date.now() <= EXPIRING_SOON_WINDOW_MS;
 };
 
 export const getSessionInfo = (): AuthSessionInfo | null => {
-  const active = getValidSession();
-  if (!active) return null;
-  const remainingMs = Math.max(0, active.expiresAt - Date.now());
+  const activeGoogle = getValidSession();
+  const activeApp = getValidAppSession();
+  const googleRemainingMs = activeGoogle ? Math.max(0, activeGoogle.expiresAt - Date.now()) : 0;
+
+  if (activeApp) {
+    const remainingMs = Math.max(0, activeApp.expiresAt - Date.now());
+    return {
+      issuedAt: activeApp.issuedAt,
+      expiresAt: activeApp.expiresAt,
+      remainingMs,
+      expiringSoon: remainingMs <= EXPIRING_SOON_WINDOW_MS,
+      storageMode: getAuthStorageMode(),
+      sessionType: 'app-10h',
+      googleRemainingMs,
+      googleExpired: googleRemainingMs <= 0,
+    };
+  }
+
+  if (!activeGoogle) return null;
   return {
-    issuedAt: active.issuedAt,
-    expiresAt: active.expiresAt,
-    remainingMs,
-    expiringSoon: remainingMs <= EXPIRING_SOON_WINDOW_MS,
+    issuedAt: activeGoogle.issuedAt,
+    expiresAt: activeGoogle.expiresAt,
+    remainingMs: googleRemainingMs,
+    expiringSoon: googleRemainingMs <= EXPIRING_SOON_WINDOW_MS,
     storageMode: getAuthStorageMode(),
+    sessionType: 'google-1h',
+    googleRemainingMs,
+    googleExpired: false,
   };
 };
 
 export const clearAccessToken = () => {
   cachedSession = null;
+  appSession = null;
   clearTabStorage();
 };
 
 export const logout = async () => {
   const token = cachedSession?.accessToken || readTabStorage()?.accessToken;
   cachedSession = null;
+  appSession = null;
   clearTabStorage();
   if (token && window.google?.accounts?.oauth2?.revoke) {
     await new Promise<void>((resolve) => {

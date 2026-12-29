@@ -157,8 +157,15 @@ type AuthUser = {
 
 type AuthenticatedRequest = express.Request & {
   accessToken?: string;
+  appSession?: { jti: string; iat: number; exp: number };
   authUser?: AuthUser;
 };
+
+const APP_SESSION_TTL_MS = 10 * 60 * 60 * 1000;
+const APP_SESSION_PREFIX = 'sa1.';
+const APP_SESSION_SECRET =
+  getUsableSecret(process.env.APP_SESSION_SECRET) || crypto.randomBytes(32).toString('hex');
+const revokedSessionIds = new Map<string, number>();
 
 const TOKEN_CACHE_TTL_MS = 2 * 60 * 1000;
 const TOKEN_CACHE_MAX_ENTRIES = 200;
@@ -170,12 +177,112 @@ function pruneTokenCache(now = Date.now()): void {
       tokenCache.delete(key);
     }
   }
+  for (const [jti, exp] of revokedSessionIds.entries()) {
+    if (exp <= now) {
+      revokedSessionIds.delete(jti);
+    }
+  }
 }
 
 const tokenPruneTimer = setInterval(() => {
   pruneTokenCache();
 }, 60 * 1000);
 tokenPruneTimer.unref();
+
+function mintAppSessionToken(user: AuthUser): {
+  appToken: string;
+  issuedAt: number;
+  expiresAt: number;
+} {
+  const issuedAt = Date.now();
+  const expiresAt = issuedAt + APP_SESSION_TTL_MS;
+  const payload = {
+    jti: crypto.randomUUID(),
+    sub: user.sub,
+    email: user.email,
+    name: user.name || '',
+    iat: issuedAt,
+    exp: expiresAt,
+  };
+  const encodedPayload = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', APP_SESSION_SECRET)
+    .update(`${APP_SESSION_PREFIX}${encodedPayload}`)
+    .digest('base64url');
+  return {
+    appToken: `${APP_SESSION_PREFIX}${encodedPayload}.${sig}`,
+    issuedAt,
+    expiresAt,
+  };
+}
+
+function verifyAppSessionToken(token: string): {
+  jti: string;
+  user: AuthUser;
+  iat: number;
+  exp: number;
+} | null {
+  if (!token.startsWith(APP_SESSION_PREFIX)) return null;
+  const rest = token.slice(APP_SESSION_PREFIX.length);
+  const dotIdx = rest.indexOf('.');
+  if (dotIdx <= 0) return null;
+  const encodedPayload = rest.slice(0, dotIdx);
+  const providedSig = rest.slice(dotIdx + 1);
+  if (!encodedPayload || !providedSig) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', APP_SESSION_SECRET)
+    .update(`${APP_SESSION_PREFIX}${encodedPayload}`)
+    .digest('base64url');
+
+  const providedBuf = Buffer.from(providedSig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (providedBuf.length !== expectedBuf.length) return null;
+  if (!crypto.timingSafeEqual(providedBuf, expectedBuf)) return null;
+
+  try {
+    const payload = JSON.parse(
+      Buffer.from(encodedPayload, 'base64url').toString('utf8')
+    ) as {
+      jti?: unknown;
+      sub?: unknown;
+      email?: unknown;
+      name?: unknown;
+      iat?: unknown;
+      exp?: unknown;
+    };
+    if (
+      typeof payload.jti !== 'string' ||
+      typeof payload.sub !== 'string' ||
+      typeof payload.email !== 'string' ||
+      typeof payload.iat !== 'number' ||
+      typeof payload.exp !== 'number'
+    ) {
+      return null;
+    }
+    if (Date.now() >= payload.exp) return null;
+    if (revokedSessionIds.has(payload.jti)) return null;
+    return {
+      jti: payload.jti,
+      user: {
+        sub: payload.sub,
+        email: payload.email,
+        name: typeof payload.name === 'string' ? payload.name : undefined,
+      },
+      iat: payload.iat,
+      exp: payload.exp,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getGoogleAccessTokenHeader(req: express.Request): string | null {
+  const raw = req.headers['x-google-access-token'];
+  const headerVal = Array.isArray(raw) ? raw[0] : raw;
+  const trimmed = typeof headerVal === 'string' ? headerVal.trim() : '';
+  return trimmed.length > 10 ? trimmed : null;
+}
 
 function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
@@ -190,25 +297,15 @@ function getBearerToken(req: express.Request): string | null {
   return token.length > 10 ? token : null;
 }
 
-async function requireGoogleAuth(
-  req: AuthenticatedRequest,
-  res: express.Response,
-  next: express.NextFunction
-): Promise<void> {
-  const token = getBearerToken(req);
-  if (!token) {
-    res.status(401).json({ error: 'Authentication required. Please sign in with Google.' });
-    return;
-  }
-
+async function verifyGoogleBearerToken(token: string): Promise<
+  | { ok: true; user: AuthUser }
+  | { ok: false; status: 401 | 503; error: string }
+> {
   const key = hashToken(token);
   const now = Date.now();
   const cached = tokenCache.get(key);
   if (cached && cached.expiresAt > now) {
-    req.accessToken = token;
-    req.authUser = cached.user;
-    next();
-    return;
+    return { ok: true, user: cached.user };
   }
   if (cached) {
     tokenCache.delete(key);
@@ -220,13 +317,19 @@ async function requireGoogleAuth(
     });
     if (!userRes.ok) {
       tokenCache.delete(key);
-      res.status(401).json({ error: 'Your Google session has expired. Please sign in again.' });
-      return;
+      return {
+        ok: false,
+        status: 401,
+        error: 'Your Google session has expired. Please sign in again.',
+      };
     }
     const data = (await userRes.json()) as { sub?: string; email?: string; name?: string };
     if (!data.sub || !data.email) {
-      res.status(401).json({ error: 'Unable to verify Google account identity.' });
-      return;
+      return {
+        ok: false,
+        status: 401,
+        error: 'Unable to verify Google account identity.',
+      };
     }
     const user: AuthUser = { sub: data.sub, email: data.email, name: data.name };
     pruneTokenCache(now);
@@ -236,13 +339,71 @@ async function requireGoogleAuth(
       if (!oldestKey) break;
       tokenCache.delete(oldestKey);
     }
-    req.accessToken = token;
-    req.authUser = user;
-    next();
+    return { ok: true, user };
   } catch (err) {
     console.error('Auth verification failed:', err instanceof Error ? err.message : 'unknown');
-    res.status(503).json({ error: 'Unable to verify Google sign-in right now. Please try again.' });
+    return {
+      ok: false,
+      status: 503,
+      error: 'Unable to verify Google sign-in right now. Please try again.',
+    };
   }
+}
+
+async function requireGoogleAuth(
+  req: AuthenticatedRequest,
+  res: express.Response,
+  next: express.NextFunction
+): Promise<void> {
+  const token = getBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: 'Authentication required. Please sign in with Google.' });
+    return;
+  }
+
+  // Prefer signed 10-hour app session token when presented
+  if (token.startsWith(APP_SESSION_PREFIX)) {
+    const verifiedSession = verifyAppSessionToken(token);
+    if (!verifiedSession) {
+      res.status(401).json({ error: 'Your 10-hour app session expired. Please sign in again.' });
+      return;
+    }
+    req.authUser = verifiedSession.user;
+    req.appSession = {
+      jti: verifiedSession.jti,
+      iat: verifiedSession.iat,
+      exp: verifiedSession.exp,
+    };
+    req.accessToken = getGoogleAccessTokenHeader(req) || undefined;
+    next();
+    return;
+  }
+
+  // Backwards-compatible Google Bearer token verification
+  const result = await verifyGoogleBearerToken(token);
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+  req.accessToken = token;
+  req.authUser = result.user;
+  next();
+}
+
+function requireGoogleWorkspaceToken(
+  req: AuthenticatedRequest,
+  res: express.Response,
+  next: express.NextFunction
+): void {
+  if (!req.accessToken) {
+    res.status(401).json({
+      error:
+        'Your Google Calendar/Meet access expired (1-hour Google limit). Click Reconnect Google to refresh without signing out.',
+      googleAuthRequired: true,
+    });
+    return;
+  }
+  next();
 }
 
 function isBlockedIp(ip: string): boolean {
@@ -1462,7 +1623,7 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Google-Access-Token');
   }
   if (req.method === 'OPTIONS') {
     res.status(204).end();
@@ -1480,6 +1641,28 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
+// Exchange a verified Google OAuth access token for a server-signed 10-hour app session token
+app.post('/api/auth/session', async (req, res) => {
+  const googleToken = getBearerToken(req) || getGoogleAccessTokenHeader(req);
+  if (!googleToken || googleToken.startsWith(APP_SESSION_PREFIX)) {
+    res.status(401).json({ error: 'A valid Google sign-in token is required.' });
+    return;
+  }
+  const verified = await verifyGoogleBearerToken(googleToken);
+  if (!verified.ok) {
+    res.status(verified.status).json({ error: verified.error });
+    return;
+  }
+  const minted = mintAppSessionToken(verified.user);
+  res.json({
+    appToken: minted.appToken,
+    user: verified.user,
+    sessionTtlSeconds: Math.floor(APP_SESSION_TTL_MS / 1000),
+    issuedAt: minted.issuedAt,
+    expiresAt: minted.expiresAt,
+  });
+});
+
 // Authenticated session memory metadata (never returns raw token)
 app.get('/api/auth/session', requireGoogleAuth, (req: AuthenticatedRequest, res) => {
   pruneTokenCache();
@@ -1491,11 +1674,20 @@ app.get('/api/auth/session', requireGoogleAuth, (req: AuthenticatedRequest, res)
     cacheTtlSeconds: Math.floor(TOKEN_CACHE_TTL_MS / 1000),
     verifiedAt: entry ? new Date(entry.cachedAt).toISOString() : null,
     cacheExpiresAt: entry ? new Date(entry.expiresAt).toISOString() : null,
+    sessionType: req.appSession ? 'app-10h' : 'google-1h',
+    sessionTtlSeconds: req.appSession
+      ? Math.floor(APP_SESSION_TTL_MS / 1000)
+      : Math.floor(TOKEN_CACHE_TTL_MS / 1000),
+    sessionExpiresAt: req.appSession ? new Date(req.appSession.exp).toISOString() : null,
+    googleTokenConnected: Boolean(req.accessToken),
   });
 });
 
-// Immediately evict caller's hashed token from server memory on sign-out / refresh
+// Immediately revoke app session and evict hashed Google token from server memory on sign-out / refresh
 app.post('/api/auth/logout', requireGoogleAuth, (req: AuthenticatedRequest, res) => {
+  if (req.appSession) {
+    revokedSessionIds.set(req.appSession.jti, req.appSession.exp);
+  }
   if (req.accessToken) {
     tokenCache.delete(hashToken(req.accessToken));
   }
@@ -3205,7 +3397,7 @@ app.post('/api/whatsapp/send', requireGoogleAuth, async (req, res) => {
 });
 
 // Google Calendar: list upcoming events
-app.get('/api/google/calendar/events', requireGoogleAuth, async (req: AuthenticatedRequest, res) => {
+app.get('/api/google/calendar/events', requireGoogleAuth, requireGoogleWorkspaceToken, async (req: AuthenticatedRequest, res) => {
   try {
     const url = new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');
     url.searchParams.set('timeMin', new Date().toISOString());
@@ -3218,7 +3410,13 @@ app.get('/api/google/calendar/events', requireGoogleAuth, async (req: Authentica
     });
     const data = (await gRes.json()) as { items?: unknown[]; error?: { message?: string } };
     if (!gRes.ok) {
-      res.status(gRes.status).json({ error: data.error?.message || 'Failed to load Calendar events.' });
+      res.status(gRes.status).json({
+        error:
+          gRes.status === 401
+            ? 'Your Google Calendar/Meet access expired (1-hour limit). Click Reconnect Google to refresh without signing out.'
+            : data.error?.message || 'Failed to load Calendar events.',
+        ...(gRes.status === 401 ? { googleAuthRequired: true } : {}),
+      });
       return;
     }
     res.json({ events: data.items || [] });
@@ -3233,7 +3431,7 @@ const freeBusySchema = z.object({
   timeMax: z.string().datetime(),
 });
 
-app.post('/api/google/calendar/freebusy', requireGoogleAuth, async (req: AuthenticatedRequest, res) => {
+app.post('/api/google/calendar/freebusy', requireGoogleAuth, requireGoogleWorkspaceToken, async (req: AuthenticatedRequest, res) => {
   const parsed = freeBusySchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Please provide valid start and end timestamps.' });
@@ -3258,7 +3456,13 @@ app.post('/api/google/calendar/freebusy', requireGoogleAuth, async (req: Authent
       error?: { message?: string };
     };
     if (!gRes.ok) {
-      res.status(gRes.status).json({ error: data.error?.message || 'Failed to check availability.' });
+      res.status(gRes.status).json({
+        error:
+          gRes.status === 401
+            ? 'Your Google Calendar/Meet access expired (1-hour limit). Click Reconnect Google to refresh without signing out.'
+            : data.error?.message || 'Failed to check availability.',
+        ...(gRes.status === 401 ? { googleAuthRequired: true } : {}),
+      });
       return;
     }
     res.json({ busy: data.calendars?.primary?.busy || [] });
@@ -3277,7 +3481,7 @@ const createEventSchema = z.object({
   timeZone: z.string().max(80).optional(),
 });
 
-app.post('/api/google/calendar/events', requireGoogleAuth, async (req: AuthenticatedRequest, res) => {
+app.post('/api/google/calendar/events', requireGoogleAuth, requireGoogleWorkspaceToken, async (req: AuthenticatedRequest, res) => {
   const parsed = createEventSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Please provide a valid meeting title, time range, and optional attendee email.' });
@@ -3321,7 +3525,13 @@ app.post('/api/google/calendar/events', requireGoogleAuth, async (req: Authentic
     );
     const data = (await gRes.json()) as { id?: string; error?: { message?: string } };
     if (!gRes.ok) {
-      res.status(gRes.status).json({ error: data.error?.message || 'Failed to schedule Calendar event.' });
+      res.status(gRes.status).json({
+        error:
+          gRes.status === 401
+            ? 'Your Google Calendar/Meet access expired (1-hour limit). Click Reconnect Google to refresh without signing out.'
+            : data.error?.message || 'Failed to schedule Calendar event.',
+        ...(gRes.status === 401 ? { googleAuthRequired: true } : {}),
+      });
       return;
     }
     res.json({ event: data });
@@ -3331,7 +3541,7 @@ app.post('/api/google/calendar/events', requireGoogleAuth, async (req: Authentic
 });
 
 // Google Calendar: delete event
-app.delete('/api/google/calendar/events/:eventId', requireGoogleAuth, async (req: AuthenticatedRequest, res) => {
+app.delete('/api/google/calendar/events/:eventId', requireGoogleAuth, requireGoogleWorkspaceToken, async (req: AuthenticatedRequest, res) => {
   const eventId = req.params.eventId;
   if (!eventId || !/^[a-zA-Z0-9_-]{3,200}$/.test(eventId)) {
     res.status(400).json({ error: 'Invalid calendar event ID.' });
@@ -3348,7 +3558,13 @@ app.delete('/api/google/calendar/events/:eventId', requireGoogleAuth, async (req
     );
     if (!gRes.ok && gRes.status !== 204) {
       const data = (await gRes.json().catch(() => ({}))) as { error?: { message?: string } };
-      res.status(gRes.status).json({ error: data.error?.message || 'Failed to delete Calendar event.' });
+      res.status(gRes.status).json({
+        error:
+          gRes.status === 401
+            ? 'Your Google Calendar/Meet access expired (1-hour limit). Click Reconnect Google to refresh without signing out.'
+            : data.error?.message || 'Failed to delete Calendar event.',
+        ...(gRes.status === 401 ? { googleAuthRequired: true } : {}),
+      });
       return;
     }
     res.json({ ok: true });
@@ -3358,7 +3574,7 @@ app.delete('/api/google/calendar/events/:eventId', requireGoogleAuth, async (req
 });
 
 // Google Meet: instant meeting space
-app.post('/api/google/meet/spaces', requireGoogleAuth, async (req: AuthenticatedRequest, res) => {
+app.post('/api/google/meet/spaces', requireGoogleAuth, requireGoogleWorkspaceToken, async (req: AuthenticatedRequest, res) => {
   try {
     const gRes = await fetch('https://meet.googleapis.com/v2/spaces', {
       method: 'POST',
@@ -3375,7 +3591,13 @@ app.post('/api/google/meet/spaces', requireGoogleAuth, async (req: Authenticated
       error?: { message?: string };
     };
     if (!gRes.ok) {
-      res.status(gRes.status).json({ error: data.error?.message || 'Failed to create Google Meet space.' });
+      res.status(gRes.status).json({
+        error:
+          gRes.status === 401
+            ? 'Your Google Calendar/Meet access expired (1-hour limit). Click Reconnect Google to refresh without signing out.'
+            : data.error?.message || 'Failed to create Google Meet space.',
+        ...(gRes.status === 401 ? { googleAuthRequired: true } : {}),
+      });
       return;
     }
     res.json({ space: data });
@@ -3893,10 +4115,14 @@ async function startServer() {
   });
 
   if (isProduction) {
-    const distDir = path.resolve(__dirname, 'dist');
-    const altDistDir = path.resolve(process.cwd(), 'dist');
-    const staticDir = fs.existsSync(distDir) ? distDir : altDistDir;
-    if (fs.existsSync(staticDir)) {
+    const candidates = [
+      process.env.SALES_AGENT_DIST_DIR ? path.resolve(process.env.SALES_AGENT_DIST_DIR) : '',
+      path.resolve(__dirname, '..', 'dist'),
+      path.resolve(__dirname, 'dist'),
+      path.resolve(process.cwd(), 'dist'),
+    ].filter(Boolean);
+    const staticDir = candidates.find((dir) => fs.existsSync(path.join(dir, 'index.html'))) || '';
+    if (staticDir) {
       app.use(express.static(staticDir));
       app.get('*', (req, res, next) => {
         if (req.path.startsWith('/api/')) {
