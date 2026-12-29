@@ -1128,6 +1128,7 @@ export function SettingsView({
             <input
               id="set-smtp-reply"
               type="email"
+              placeholder="Leave blank to use GMAIL_SMTP_USER (recommended)"
               value={toolDraft.smtp.replyTo}
               onChange={(e) =>
                 setToolDraft({
@@ -1137,6 +1138,9 @@ export function SettingsView({
               }
               className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
             />
+            <p className="mt-1 text-xs text-slate-500">
+              Leave blank so client replies land straight in your monitored Gmail inbox for automatic AI follow-up.
+            </p>
           </div>
           <div>
             <label htmlFor="set-smtp-limit" className="block text-sm font-medium text-slate-800">

@@ -114,6 +114,7 @@ export default function App() {
   const dbHydratedRef = useRef<string | null>(null);
   const dbSaveTimerRef = useRef<number | null>(null);
   const workspaceRef = useRef<WorkspaceState>(workspace);
+  const isCheckingRepliesRef = useRef(false);
   workspaceRef.current = workspace;
 
   useEffect(() => {
@@ -450,45 +451,77 @@ export default function App() {
     }
   }, [token, isRunningCycle, user?.email, status, handleAuthExpired, updateWorkspace, refreshEvents, emitCrmWebhook]);
 
-  const handleCheckRepliesNow = useCallback(async () => {
-    if (!token || isRunningCycle) return { repliesFound: 0, repliesHandled: 0, meetingsBooked: 0, imapError: undefined as string | undefined };
-    setIsRunningCycle(true);
-    try {
-      const result = await checkAndProcessReplies({
-        token,
-        ownerEmail: user?.email || '',
-        workspace: workspaceRef.current,
-        status,
-        onAuthExpired: handleAuthExpired,
-      });
-      updateWorkspace((prev) => ({
-        ...prev,
-        leads: result.leads,
-        meetSpaces:
-          result.newMeetSpaces.length > 0
-            ? [...result.newMeetSpaces, ...prev.meetSpaces].slice(0, 30)
-            : prev.meetSpaces,
-        outreachLog: [...result.outreachEntries, ...prev.outreachLog].slice(0, 150),
-        activityLog: [...result.activities, ...prev.activityLog].slice(0, 100),
-        dailyUsage: result.usage,
-        automation: {
-          ...prev.automation,
-          lastReplyCheckAt: result.checkedAt,
-        },
-      }));
-      if (result.newMeetSpaces.length > 0) {
-        void refreshEvents();
+  const runReplyCheck = useCallback(
+    async (silent: boolean) => {
+      if (!token || isCheckingRepliesRef.current || (silent && isRunningCycle)) {
+        return {
+          repliesFound: 0,
+          repliesHandled: 0,
+          meetingsBooked: 0,
+          imapError: undefined as string | undefined,
+        };
       }
-      return {
-        repliesFound: result.repliesFound,
-        repliesHandled: result.repliesHandled,
-        meetingsBooked: result.meetingsBooked,
-        imapError: result.imapError,
-      };
-    } finally {
-      setIsRunningCycle(false);
-    }
-  }, [token, isRunningCycle, user?.email, status, handleAuthExpired, updateWorkspace, refreshEvents]);
+      if (!silent && isRunningCycle) {
+        return {
+          repliesFound: 0,
+          repliesHandled: 0,
+          meetingsBooked: 0,
+          imapError: undefined as string | undefined,
+        };
+      }
+      isCheckingRepliesRef.current = true;
+      if (!silent) setIsRunningCycle(true);
+      try {
+        const result = await checkAndProcessReplies({
+          token,
+          ownerEmail: user?.email || '',
+          workspace: workspaceRef.current,
+          status,
+          onAuthExpired: handleAuthExpired,
+        });
+        if (!silent || result.repliesFound > 0 || result.activities.length > 0) {
+          updateWorkspace((prev) => ({
+            ...prev,
+            leads: result.repliesFound > 0 ? result.leads : prev.leads,
+            meetSpaces:
+              result.newMeetSpaces.length > 0
+                ? [...result.newMeetSpaces, ...prev.meetSpaces].slice(0, 30)
+                : prev.meetSpaces,
+            outreachLog:
+              result.outreachEntries.length > 0
+                ? [...result.outreachEntries, ...prev.outreachLog].slice(0, 150)
+                : prev.outreachLog,
+            activityLog:
+              result.activities.length > 0
+                ? [...result.activities, ...prev.activityLog].slice(0, 100)
+                : prev.activityLog,
+            dailyUsage: result.repliesFound > 0 ? result.usage : prev.dailyUsage,
+            automation: {
+              ...prev.automation,
+              lastReplyCheckAt: result.checkedAt,
+            },
+          }));
+        }
+        if (result.newMeetSpaces.length > 0) {
+          void refreshEvents();
+        }
+        return {
+          repliesFound: result.repliesFound,
+          repliesHandled: result.repliesHandled,
+          meetingsBooked: result.meetingsBooked,
+          imapError: result.imapError,
+        };
+      } finally {
+        isCheckingRepliesRef.current = false;
+        if (!silent) setIsRunningCycle(false);
+      }
+    },
+    [token, isRunningCycle, user?.email, status, handleAuthExpired, updateWorkspace, refreshEvents]
+  );
+
+  const handleCheckRepliesNow = useCallback(async () => {
+    return runReplyCheck(false);
+  }, [runReplyCheck]);
 
   const handleRunTestRun = useCallback(
     async (options: { maxLeads: number; advanceLeadStatus: boolean }) => {
@@ -578,6 +611,34 @@ export default function App() {
     workspace.automation.mode,
     workspace.automation.intervalMinutes,
     handleRunAutonomousCycle,
+  ]);
+
+  // Lightweight 60-second background reply watcher for near-instant AI follow-ups
+  const hasActiveContactedLead = workspace.leads.some(
+    (l) => l.status === 'contacted' || l.status === 'drafted'
+  );
+  useEffect(() => {
+    if (
+      !token ||
+      needsAuth ||
+      workspace.automation.autoCheckReplies === false ||
+      !hasActiveContactedLead ||
+      (!workspace.automation.testMode && workspace.automation.mode !== 'autonomous')
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void runReplyCheck(true);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [
+    token,
+    needsAuth,
+    workspace.automation.autoCheckReplies,
+    workspace.automation.testMode,
+    workspace.automation.mode,
+    hasActiveContactedLead,
+    runReplyCheck,
   ]);
 
   useEffect(() => {

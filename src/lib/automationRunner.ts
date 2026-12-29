@@ -436,7 +436,7 @@ export async function dispatchAdminMeetingSummary(params: {
             subject: finalSubject,
             body: finalEmailBody,
             senderName: workspace.toolConfig.smtp.senderName || businessName,
-            replyTo: workspace.toolConfig.smtp.replyTo || adminEmail,
+            replyTo: workspace.toolConfig.smtp.replyTo.trim() || undefined,
             host: workspace.toolConfig.smtp.host.trim() || undefined,
             port: Number(workspace.toolConfig.smtp.port) || 465,
             user: workspace.toolConfig.smtp.user.trim() || undefined,
@@ -804,10 +804,16 @@ export async function checkAndProcessReplies(params: {
     const testEmailLower = testContact.email.trim().toLowerCase();
     const testTail = testContact.phone.replace(/[^\d]/g, '').slice(-10);
 
+    const sortedActive = [...activeLeads].sort((a, b) => {
+      const aTime = Date.parse(a.lastContactedAt || a.discoveredAt || '') || 0;
+      const bTime = Date.parse(b.lastContactedAt || b.discoveredAt || '') || 0;
+      return bTime - aTime;
+    });
+
     let matchedLead =
       reply.channel === 'email'
-        ? activeLeads.find((l) => (l.contactEmail || '').trim().toLowerCase() === senderEmail)
-        : activeLeads.find((l) => {
+        ? sortedActive.find((l) => (l.contactEmail || '').trim().toLowerCase() === senderEmail)
+        : sortedActive.find((l) => {
             const lTail = (l.whatsappNumber || l.phone || '').replace(/[^\d]/g, '').slice(-10);
             return Boolean(senderTail && lTail && lTail === senderTail);
           });
@@ -1069,7 +1075,7 @@ export async function checkAndProcessReplies(params: {
               subject: outboundSubject,
               body: outboundText,
               senderName: workspace.toolConfig.smtp.senderName || businessName,
-              replyTo: workspace.toolConfig.smtp.replyTo || '',
+              replyTo: workspace.toolConfig.smtp.replyTo.trim() || undefined,
               host: workspace.toolConfig.smtp.host.trim() || undefined,
               port: Number(workspace.toolConfig.smtp.port) || 465,
               user: workspace.toolConfig.smtp.user.trim() || undefined,
@@ -1505,7 +1511,7 @@ export async function runAutonomousCycle(params: {
                 subject: finalEmailSubject,
                 body: finalEmailBody,
                 senderName: workspace.toolConfig.smtp.senderName || agent.companyName,
-                replyTo: workspace.toolConfig.smtp.replyTo || '',
+                replyTo: workspace.toolConfig.smtp.replyTo.trim() || undefined,
                 host: workspace.toolConfig.smtp.host.trim() || undefined,
                 port: Number(workspace.toolConfig.smtp.port) || 465,
                 user: workspace.toolConfig.smtp.user.trim() || undefined,
@@ -1747,7 +1753,7 @@ export async function runAutonomousCycle(params: {
                 subject: finalEmailSubject,
                 body: finalEmailBody,
                 senderName: workspace.toolConfig.smtp.senderName || agent.companyName,
-                replyTo: workspace.toolConfig.smtp.replyTo || '',
+                replyTo: workspace.toolConfig.smtp.replyTo.trim() || undefined,
                 host: workspace.toolConfig.smtp.host.trim() || undefined,
                 port: Number(workspace.toolConfig.smtp.port) || 465,
                 user: workspace.toolConfig.smtp.user.trim() || undefined,
@@ -2187,7 +2193,7 @@ export async function runAutonomousTestCycle(params: {
               subject: latestEmailSubject,
               body: latestEmailBody,
               senderName: workspace.toolConfig.smtp.senderName || businessName,
-              replyTo: workspace.toolConfig.smtp.replyTo || testContact.email,
+              replyTo: workspace.toolConfig.smtp.replyTo.trim() || undefined,
               host: workspace.toolConfig.smtp.host.trim() || undefined,
               port: Number(workspace.toolConfig.smtp.port) || 465,
               user: workspace.toolConfig.smtp.user.trim() || undefined,

@@ -2440,9 +2440,13 @@ app.post('/api/inbox/check-replies', requireGoogleAuth, async (req, res) => {
   const smtp = getSmtpConfig();
   const imapUser = (smtp.user || parsed.data.smtpUser || '').trim();
   const imapPass = smtp.pass;
-  const sinceDate = parsed.data.sinceIso && Number.isFinite(Date.parse(parsed.data.sinceIso))
-    ? new Date(Date.parse(parsed.data.sinceIso))
-    : new Date(Date.now() - 48 * 60 * 60 * 1000);
+  const minLookback = Date.now() - 24 * 60 * 60 * 1000;
+  const parsedSince =
+    parsed.data.sinceIso && Number.isFinite(Date.parse(parsed.data.sinceIso))
+      ? Date.parse(parsed.data.sinceIso)
+      : Date.now() - 48 * 60 * 60 * 1000;
+  // Rolling 24h floor ensures no recent reply is skipped; inbound_messages.external_id deduplicates already-seen emails
+  const sinceDate = new Date(Math.min(parsedSince, minLookback));
 
   const emailFilter = new Set(
     (parsed.data.matchEmails || []).map((e) => e.trim().toLowerCase()).filter(Boolean)
@@ -3062,7 +3066,15 @@ app.post('/api/smtp/send', requireGoogleAuth, async (req, res) => {
 
   const safeName = sanitizeHeaderValue(parsed.data.senderName || 'Sales Agent');
   const safeSubject = sanitizeHeaderValue(parsed.data.subject);
-  const safeReplyTo = parsed.data.replyTo ? sanitizeHeaderValue(parsed.data.replyTo) : undefined;
+  const requestedReplyTo = (parsed.data.replyTo || '').trim();
+  const isStaleDefaultReplyTo =
+    requestedReplyTo.toLowerCase() === 'support@kritatechnosolutions.com';
+  const safeReplyTo =
+    resolved.envUser && resolved.pass && (!requestedReplyTo || isStaleDefaultReplyTo)
+      ? sanitizeHeaderValue(resolved.envUser)
+      : requestedReplyTo
+      ? sanitizeHeaderValue(requestedReplyTo)
+      : undefined;
 
   try {
     const transporter = nodemailer.createTransport({

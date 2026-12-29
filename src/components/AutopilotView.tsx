@@ -585,7 +585,7 @@ export function AutopilotView({
             <div>
               <p className="font-medium text-slate-900">Check replies &amp; convert to Meet</p>
               <p className="text-xs text-slate-500">
-                Reads Gmail &amp; WhatsApp replies, analyzes mindset, replies warmly, and books agreed calls.
+                Auto-checks Gmail &amp; WhatsApp every 60 seconds while open (or immediately via Check Replies Now), replies warmly, and books agreed calls.
               </p>
             </div>
             <input

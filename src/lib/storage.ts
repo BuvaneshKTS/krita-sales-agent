@@ -50,7 +50,7 @@ export function getDefaultWorkspaceState(): WorkspaceState {
         port: 465,
         user: '',
         senderName: 'Krita Technosolutions',
-        replyTo: 'support@kritatechnosolutions.com',
+        replyTo: '',
         signature:
           'Best regards,\nKrita Technosolutions Team\nsupport@kritatechnosolutions.com | +91 70103 13880',
         dailyLimit: 40,
@@ -160,6 +160,11 @@ export function loadWorkspaceState(uid: string): WorkspaceState {
             'support@kritatechnosolutions.com'
               ? ''
               : parsed.toolConfig?.smtp?.user || '',
+          replyTo:
+            (parsed.toolConfig?.smtp?.replyTo || '').trim().toLowerCase() ===
+            'support@kritatechnosolutions.com'
+              ? ''
+              : parsed.toolConfig?.smtp?.replyTo || '',
         },
         whatsapp: { ...fallback.toolConfig.whatsapp, ...(parsed.toolConfig?.whatsapp || {}) },
         calendar: { ...fallback.toolConfig.calendar, ...(parsed.toolConfig?.calendar || {}) },
